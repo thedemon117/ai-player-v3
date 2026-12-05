@@ -1,4 +1,16 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.5.1
+Date: 2026-12-05
+  Bugfixes:
+    - build_miner no longer gives up when the nearest ore tile is blocked
+      (e.g. the AI character or a player standing on it after goto/gather, or
+      a drill from an earlier build_miner). It now tries the nearest ore tiles
+      outward until one takes a drill (GitHub issue #1).
+    - place could stack a second copy of a rotatable entity (drill, belt,
+      inserter, assembler...) on top of an existing one: the manual build
+      check allows fast-replacing in another direction, but create_entity
+      doesn't replace. The duplicate is now undone and reported.
+---------------------------------------------------------------------------------------------------
 Version: 0.5.0
 Date: 2026-12-05
   Changes:
