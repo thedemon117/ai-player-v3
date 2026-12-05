@@ -65,6 +65,34 @@ _NUMERIC_DIRECTIONS = {
 }
 
 
+def _coerce_kind(action: dict, i: int) -> dict:
+    """
+    Repair a skill/primitive filed under the wrong key (GitHub issue #2).
+
+    The skill/primitive split is a mod implementation detail; models routinely
+    emit {"skill": "craft", ...} or {"action": "gather", ...}. When the name is
+    unknown under its key but valid under the other, move it across instead of
+    dropping an otherwise-correct entry. SKILLS and ACTIONS share no names, so
+    the coercion is unambiguous. The old key is removed because the mod's
+    executor dispatches on `skill` before `action`.
+    """
+    if "skill" in action and "action" not in action:
+        name = action.get("skill")
+        if isinstance(name, str) and name.lower() not in SKILLS and name.lower() in ACTIONS:
+            fixed = {k: v for k, v in action.items() if k != "skill"}
+            fixed["action"] = name.lower()
+            log.info("Entry %d: '%s' sent as a skill, treating it as an action", i, name)
+            return fixed
+    elif "action" in action and "skill" not in action:
+        name = action.get("action")
+        if isinstance(name, str) and name.lower() not in ACTIONS and name.lower() in SKILLS:
+            fixed = {k: v for k, v in action.items() if k != "action"}
+            fixed["skill"] = name.lower()
+            log.info("Entry %d: '%s' sent as an action, treating it as a skill", i, name)
+            return fixed
+    return action
+
+
 def validate(actions: list) -> list[dict]:
     """
     Filter a parsed action list to only well-formed entries.
@@ -80,6 +108,8 @@ def validate(actions: list) -> list[dict]:
         if not isinstance(action, dict):
             log.warning("Action %d is not a dict (%s) — dropped", i, type(action).__name__)
             continue
+
+        action = _coerce_kind(action, i)
 
         # Skill entry {skill: name, ...params} — validated separately and passed through.
         if "skill" in action and "action" not in action:

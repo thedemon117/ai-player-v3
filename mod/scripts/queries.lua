@@ -49,17 +49,26 @@ REGISTRY.get_recipe = function(ctx, p)
     products[#products + 1] = {name = pr.name, amount = pr.amount or pr.amount_max, type = pr.type}
   end
 
+  -- Factorio 2.1: recipes carry a list of categories (category was removed).
+  -- Hand-craftable = any category the character prototype can craft
+  -- (base 2.1: "crafting" and "hand-crafting").
+  local categories = proto.categories or {}
+  local char_proto = prototypes.entity["character"]
+  local char_cats = (char_proto and char_proto.crafting_categories) or {crafting = true, ["hand-crafting"] = true}
+  local hand_craftable = false
+  for _, c in ipairs(categories) do
+    if char_cats[c] then hand_craftable = true break end
+  end
+
   local frecipe = ctx.force.recipes[name]
   return {
     name           = name,
-    category       = proto.category,
+    categories     = categories,
     energy         = proto.energy,   -- craft time in seconds at crafting speed 1
     ingredients    = ingredients,
     products       = products,
     enabled        = (frecipe and frecipe.enabled) or false,
-    -- Only plain "crafting"-category recipes can be hand-crafted by a character;
-    -- smelting/chemistry/etc. need the right machine.
-    hand_craftable = proto.category == "crafting",
+    hand_craftable = hand_craftable,
   }
 end
 

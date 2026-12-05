@@ -6,8 +6,7 @@ AIPerception = {}
 
 -- Entity status enum → readable string
 -- Verified against Factorio 2.0.32 runtime API (api_version 6)
--- Note: crafter_input/crafter_output do NOT exist in 2.0.32 — use furnace_source,
--- furnace_result, assembling_machine_input, assembling_machine_output instead.
+-- Factorio 2.1: crafting-machine inventories use defines.inventory.crafter_*.
 local STATUS_NAMES = {
   [defines.entity_status.working]                        = "working",
   [defines.entity_status.normal]                         = "normal",
@@ -80,15 +79,9 @@ local function get_fuel_contents(entity)
   return nil
 end
 
--- Input inventory — entity type determines the correct define (Factorio 2.0.32)
--- crafter_input/crafter_output do NOT exist in 2.0.32; use type-specific defines.
+-- Input inventory (Factorio 2.1: one define for all crafting machines)
 local function get_input_contents(entity)
-  local define
-  if entity.type == "furnace" then
-    define = defines.inventory.furnace_source
-  else
-    define = defines.inventory.assembling_machine_input
-  end
+  local define = defines.inventory.crafter_input
   local ok, inv = pcall(function() return entity.get_inventory(define) end)
   if ok and inv then return summarize_inventory(inv, 5) end
   return nil
@@ -116,14 +109,15 @@ local FLUID_CONN_TYPES = {
 local function round1(n) return math.floor(n * 10 + 0.5) / 10 end
 
 local function get_fluid_connections(entity)
-  local ok, fb = pcall(function() return entity.fluidbox end)
-  if not ok or not fb or #fb == 0 then return nil end
+  -- Factorio 2.1 removed LuaEntity::fluidbox; fluid access is on LuaEntity.
+  local ok, n = pcall(function() return entity.fluids_count end)
+  if not ok or not n or n == 0 then return nil end
   local conns = {}
-  for i = 1, #fb do
+  for i = 1, n do
     local fluid = nil
-    local okf, filt = pcall(function() return fb.get_prototype(i).filter end)
+    local okf, filt = pcall(function() return entity.get_fluid_filter(i) end)
     if okf and filt then fluid = filt.name end
-    local okc, cs = pcall(function() return fb.get_pipe_connections(i) end)
+    local okc, cs = pcall(function() return entity.get_fluid_box_pipe_connections(i) end)
     if okc and cs then
       for _, c in ipairs(cs) do
         if c.position and c.flow_direction then

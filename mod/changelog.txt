@@ -1,4 +1,24 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.5.0
+Date: 2026-12-05
+  Changes:
+    - Ported to Factorio 2.1 (factorio_version 2.1, base >= 2.1). Not
+      compatible with Factorio 2.0 any more.
+  Bugfixes:
+    - Crafting-machine input inventories use defines.inventory.crafter_input
+      (2.1 removed furnace_source / assembling_machine_input), fixing
+      insert/take "input" and machine input perception.
+    - Fluid connection perception uses the 2.1 LuaEntity fluid methods
+      (LuaEntity::fluidbox was removed), restoring boiler/pump/engine
+      pipe-side hints.
+    - get_recipe query reports the 2.1 recipe categories list; hand_craftable
+      now checks the character's crafting categories (incl. hand-crafting).
+    - MCP server: get_recipe and inspect_entity tools crashed with "_query()
+      got multiple values for argument 'name'" (since 0.4.0); fixed.
+    - Bridge: a primitive sent under "skill" (e.g. {"skill":"craft"}) or a
+      skill sent under "action" (e.g. {"action":"gather"}) is now moved to the
+      right key instead of being silently dropped (GitHub issue #2).
+---------------------------------------------------------------------------------------------------
 Version: 0.4.2
 Date: 2026-08-29
   Features:

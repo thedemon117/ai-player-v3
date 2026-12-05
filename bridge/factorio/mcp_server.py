@@ -346,11 +346,11 @@ def set_coop(enabled: bool) -> str:
 # perception code the autonomous router uses. All return JSON.
 # ----------------------------------------------------------------------
 
-def _query(name: str, **params) -> str:
+def _query(query_name: str, /, **params) -> str:
     """Run a mod query and return its result as JSON. Drops None params."""
     params = {k: v for k, v in params.items() if v is not None}
     with _LOCK:
-        r = _GW.run_query(name, params)
+        r = _GW.run_query(query_name, params)
     return json.dumps(r, indent=2, sort_keys=True)
 
 

@@ -47,13 +47,8 @@ local function get_inventory_by_slot(entity, slot_name)
     return entity.get_fuel_inventory()
 
   elseif s == "input" then
-    -- Factorio 2.0.32: crafter_input/crafter_output do NOT exist.
-    -- Use type-specific defines: furnace_source for furnaces, assembling_machine_input for assemblers.
-    if entity.type == "furnace" then
-      return entity.get_inventory(defines.inventory.furnace_source)
-    else
-      return entity.get_inventory(defines.inventory.assembling_machine_input)
-    end
+    -- Factorio 2.1: furnaces/assemblers/silos share defines.inventory.crafter_input.
+    return entity.get_inventory(defines.inventory.crafter_input)
 
   elseif s == "output" then
     return entity.get_output_inventory()
@@ -69,12 +64,8 @@ local function get_inventory_by_slot(entity, slot_name)
 
   else
     -- Unknown slot name: guess based on entity type using type-specific defines.
-    -- defines.inventory.crafter_input does NOT exist in Factorio 2.0.32.
-    if entity.type == "furnace" then
-      local inv = entity.get_inventory(defines.inventory.furnace_source)
-      if inv then return inv end
-    elseif entity.type == "assembling-machine" then
-      local inv = entity.get_inventory(defines.inventory.assembling_machine_input)
+    if entity.type == "furnace" or entity.type == "assembling-machine" then
+      local inv = entity.get_inventory(defines.inventory.crafter_input)
       if inv then return inv end
     end
     return entity.get_inventory(defines.inventory.chest)
