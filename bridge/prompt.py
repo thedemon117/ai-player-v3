@@ -76,7 +76,30 @@ def _failed_detail(results, name: str) -> str | None:
     return None
 
 
-def build_messages(payload: dict, system_prefix: str = "") -> list[dict]:
+MAX_REJECTED_SHOWN = 5
+
+
+def _rejected_lines(rejected) -> list[str]:
+    """Model-facing lines for entries the bridge dropped last turn (issue #2)."""
+    lines = []
+    for r in (rejected or [])[:MAX_REJECTED_SHOWN]:
+        try:
+            entry = json.dumps(r.get("entry"), separators=(",", ":"))
+        except (TypeError, ValueError):
+            entry = str(r.get("entry"))
+        if len(entry) > 160:
+            entry = entry[:157] + "..."
+        lines.append(f"  [REJECTED] {entry} — {r.get('reason', 'invalid')}")
+    extra = len(rejected or []) - MAX_REJECTED_SHOWN
+    if extra > 0:
+        lines.append(f"  [REJECTED] ... and {extra} more")
+    return lines
+
+
+def build_messages(payload: dict, system_prefix: str = "",
+                   rejected: list | None = None) -> list[dict]:
+    """Build the router prompt. `rejected` = entries the bridge dropped from the
+    model's previous reply (never sent to the game), shown so it can fix them."""
     system = SYSTEM_PROMPT
     if system_prefix:
         system = system_prefix.strip() + "\n\n" + system
@@ -91,10 +114,12 @@ def build_messages(payload: dict, system_prefix: str = "") -> list[dict]:
 
     mem = payload.get("memory") or {}
     results = mem.get("last_action_results")
-    if results:
-        lines = [f"  [{'OK' if r.get('ok') else 'FAILED'}] {r.get('detail') or r.get('action','')}"
-                 for r in results]
-        parts.append("Results of your last actions (react to FAILED — don't repeat them):\n"
+    lines = [f"  [{'OK' if r.get('ok') else 'FAILED'}] {r.get('detail') or r.get('action','')}"
+             for r in results or []]
+    lines += _rejected_lines(rejected)
+    if lines:
+        parts.append("Results of your last actions (react to FAILED — don't repeat them; "
+                     "REJECTED entries were invalid and never ran — fix them):\n"
                      + "\n".join(lines))
     if mem.get("previous_summary"):
         parts.append("Last turn: " + str(mem["previous_summary"]))

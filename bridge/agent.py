@@ -4,7 +4,10 @@ Router agent (v3).
 Agent.decide() builds the small router prompt from raw perception, calls the
 LLM, parses + validates the response into a list of skill/primitive entries,
 and returns it. Skills are validated against api.SKILLS, primitives against
-api.ACTIONS (see factorio/api.py). Stateless between calls.
+api.ACTIONS (see factorio/api.py). The only state carried between calls is
+the list of entries validation rejected last turn: they never reach the game,
+so they are not in the mod's last_action_results, and the next prompt shows
+them to the model so it can correct itself (GitHub issue #2).
 """
 
 import logging
@@ -30,6 +33,9 @@ def _fallback(reason: str) -> list[dict]:
 
 
 class Agent:
+    def __init__(self) -> None:
+        self._rejected: list[dict] = []
+
     def decide(self, req: PendingRequest, config: BridgeConfig) -> list[dict]:
         provider_cfg = config.to_provider_config()
         complete = get_provider(provider_cfg)
@@ -39,7 +45,8 @@ class Agent:
             log.error("Request %s: no 'perception' in payload — fallback", req.req_id)
             return _fallback("internal error: request had no perception")
 
-        messages = build_messages(payload, config.system_prefix)
+        messages = build_messages(payload, config.system_prefix, self._rejected)
+        self._rejected = []  # shown once; replaced by this turn's rejections below
 
         log.info("Routing request %s via %s (model=%s)",
                  req.req_id, provider_cfg.provider, provider_cfg.model)
@@ -61,7 +68,13 @@ class Agent:
         log.info("Request %s: response in %.1fs (%d chars)", req.req_id, elapsed, len(content))
         log.debug("Request %s raw: %s", req.req_id, content[:600])
 
-        entries = parse_response(content)
+        rejected: list[dict] = []
+        entries = parse_response(content, rejected)
+        self._rejected = rejected
+        if rejected:
+            log.warning("Request %s: %d entr(ies) rejected — shown to the model next turn: %s",
+                        req.req_id, len(rejected),
+                        "; ".join(r["reason"] for r in rejected)[:500])
         if entries is None:
             log.warning("Request %s: could not parse skills/actions — fallback. Raw: %s",
                         req.req_id, content[:600])

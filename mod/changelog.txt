@@ -10,6 +10,14 @@ Date: 2026-12-05
       inserter, assembler...) on top of an existing one: the manual build
       check allows fast-replacing in another direction, but create_entity
       doesn't replace. The duplicate is now undone and reported.
+    - Bridge: entries rejected by validation (unknown names, missing fields,
+      bad move direction) are now shown to the model on its next turn as
+      [REJECTED] lines with the reason, instead of vanishing silently
+      (GitHub issue #2 follow-up).
+    - Bridge: identical entries repeated in one reply (e.g. the same research
+      call 16 times) run once; repeats after a goto/move/return_home, and
+      relative actions (move, mine, pickup, shoot), are kept. The model is
+      told how many copies were dropped.
 ---------------------------------------------------------------------------------------------------
 Version: 0.5.0
 Date: 2026-12-05
