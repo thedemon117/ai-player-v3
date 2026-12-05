@@ -127,36 +127,58 @@ local function skill_build_miner(character, p)
     return false, "build_miner: no burner-mining-drill in inventory — crafting one, retry next turn"
   end
 
-  -- nearest patch of the resource
-  local patch, pd = nil, math.huge
-  for _, e in ipairs(surface.find_entities_filtered{name = resource, type = "resource",
-                                                    position = character.position, radius = 64}) do
-    local dx, dy = e.position.x - character.position.x, e.position.y - character.position.y
-    local d = dx * dx + dy * dy
-    if d < pd then pd = d; patch = e end
-  end
-  if not patch then
+  -- Candidate ore tiles, nearest first.
+  local cpos = character.position
+  local tiles = surface.find_entities_filtered{name = resource, type = "resource",
+                                               position = cpos, radius = 64}
+  if #tiles == 0 then
     return false, "build_miner: no '" .. resource .. "' patch within 64 tiles — gather/explore first"
   end
+  local function dist2(e)
+    local dx, dy = e.position.x - cpos.x, e.position.y - cpos.y
+    return dx * dx + dy * dy
+  end
+  table.sort(tiles, function(a, b) return dist2(a) < dist2(b) end)
 
-  -- Do NOT teleport onto the patch first: ore has no collision box, so
-  -- find_non_colliding_position returns the patch tile itself and the character
-  -- ends up standing on it — then can_place(manual) fails and the drill can't be
-  -- placed. place/insert here all use explicit positions (find_entity searches
-  -- around action.position, not the character), so no character reach is needed.
-
-  -- place the drill on the patch (place primitive enforces drill-on-resource)
-  local drill
-  for _, dir in ipairs({"south", "north", "east", "west"}) do
-    if AIActions.run(character, {action = "place", item = "burner-mining-drill",
-                                 position = patch.position, direction = dir}) then
-      drill = surface.find_entities_filtered{name = "burner-mining-drill",
-                                             position = patch.position, radius = 2}[1]
-      if drill then break end
+  -- Try tiles outward until one takes a drill (GitHub issue #1). The nearest
+  -- tile is often unusable: the AI character (or a player) standing on it —
+  -- e.g. after a goto/gather onto the ore — or a drill from an earlier
+  -- build_miner. The place primitive runs the manual build check, so blocked
+  -- tiles just fail fast and we move on. Do NOT teleport onto the patch: ore
+  -- has no collision box, so the character would land on the tile it wants.
+  -- place/insert use explicit positions, so no character reach is needed.
+  local MAX_TILES = 40
+  local drill, tried, placed = nil, 0, false
+  for _, tile in ipairs(tiles) do
+    if tried >= MAX_TILES or placed then break end
+    if tile.valid then
+      tried = tried + 1
+      -- Remember drills already here so we pick up the NEW one, not a neighbour.
+      local existing = {}
+      for _, d in ipairs(surface.find_entities_filtered{name = "burner-mining-drill",
+                                                        position = tile.position, radius = 3}) do
+        existing[d.unit_number] = true
+      end
+      for _, dir in ipairs({"south", "north", "east", "west"}) do
+        if AIActions.run(character, {action = "place", item = "burner-mining-drill",
+                                     position = tile.position, direction = dir}) then
+          placed = true
+          for _, d in ipairs(surface.find_entities_filtered{name = "burner-mining-drill",
+                                                            position = tile.position, radius = 3}) do
+            if not existing[d.unit_number] then drill = d; break end
+          end
+          break
+        end
+      end
     end
   end
+  if placed and not drill then
+    return false, "build_miner: placed a drill but couldn't find it afterwards — inspect the patch"
+  end
   if not drill then
-    return false, "build_miner: couldn't place a drill on the " .. resource .. " patch (blocked?)"
+    return false, string.format(
+      "build_miner: no free spot for a drill on the %s patch (tried the %d nearest tiles — blocked by entities, characters, or patch edge)",
+      resource, tried)
   end
 
   -- fuel the drill

@@ -318,6 +318,25 @@ local function action_place(character, action)
   }
 
   if entity then
+    -- The manual build check passes when a player could fast-replace (e.g.
+    -- rotate) an existing entity of the same replace group, but create_entity
+    -- doesn't replace: it stacks a second copy on top. Undo that and report the
+    -- spot as taken.
+    local group = entity.prototype.fast_replaceable_group
+    if group then
+      local bb = entity.bounding_box
+      local area = {{bb.left_top.x + 0.1, bb.left_top.y + 0.1},
+                    {bb.right_bottom.x - 0.1, bb.right_bottom.y - 0.1}}
+      for _, other in ipairs(surface.find_entities_filtered{area = area, force = character.force}) do
+        if other ~= entity and other.valid and other.prototype.fast_replaceable_group == group then
+          local oname, opos = other.name, other.position
+          entity.destroy()
+          return false, string.format("place: a %s is already at {%d,%d}",
+            oname, math.floor(opos.x), math.floor(opos.y))
+        end
+      end
+    end
+
     inv.remove{name=item_name, count=1}
     -- create_entity does not raise on_built_entity, so register AI placements
     -- with the machine registry directly (no-ops for non-machine items).
