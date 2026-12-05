@@ -93,12 +93,63 @@ def _coerce_kind(action: dict, i: int) -> dict:
     return action
 
 
-def validate(actions: list) -> list[dict]:
+def _known_names() -> str:
+    return ("skills: " + ", ".join(sorted(SKILLS))
+            + "; actions: " + ", ".join(sorted(ACTIONS)))
+
+
+# Entries that change where the character is. A repeat of an earlier entry is
+# legitimate after one of these (gather wood, goto elsewhere, gather wood).
+_MOVEMENT = {"goto", "return_home", "move"}
+
+# Entries whose repeats do something new each time, so they are never collapsed:
+# move is a relative step (two norths go twice as far); mine/pickup act on
+# whatever is nearest; shoot repeats fire.
+_REPEATABLE = {"move", "mine", "pickup", "shoot"}
+
+
+def _entry_key(entry: dict) -> str:
+    return json.dumps(entry, sort_keys=True, default=str)
+
+
+def validate(actions: list, rejected: list | None = None) -> list[dict]:
     """
     Filter a parsed action list to only well-formed entries.
     Logs and drops anything that can't be executed by the mod.
     Returns a list (possibly empty) of valid action dicts.
+
+    If `rejected` is given, each dropped entry is appended to it as
+    {"entry": <original>, "reason": <model-facing explanation>} so the caller
+    can show the model what was thrown away and why (GitHub issue #2).
+
+    Exact duplicates are collapsed: an entry identical to an earlier one, with
+    no movement entry in between, runs once. Small models spam repeats (e.g.
+    the same research call 16 times), which wastes turns and floods chat.
     """
+    def reject(entry, reason: str) -> None:
+        log.warning("Entry %d dropped: %s", i, reason)
+        if rejected is not None:
+            rejected.append({"entry": entry, "reason": reason})
+
+    seen: set[str] = set()            # keys since the last movement entry
+    dupes: dict[str, list] = {}       # key -> [entry, extra copies dropped]
+
+    def add(entry: dict) -> None:
+        nonlocal seen
+        key = _entry_key(entry)
+        kind = entry.get("skill") or entry.get("action")
+        if key in seen and kind not in _REPEATABLE:
+            if key in dupes:
+                dupes[key][1] += 1
+            else:
+                dupes[key] = [entry, 1]
+            return
+        valid.append(entry)
+        if kind in _MOVEMENT:
+            seen = {key}
+        else:
+            seen.add(key)
+
     if not isinstance(actions, list):
         log.warning("validate: expected list, got %s", type(actions).__name__)
         return []
@@ -106,44 +157,46 @@ def validate(actions: list) -> list[dict]:
     valid = []
     for i, action in enumerate(actions):
         if not isinstance(action, dict):
-            log.warning("Action %d is not a dict (%s) — dropped", i, type(action).__name__)
+            reject(action, "not a JSON object — each entry must be {\"skill\": ...} or {\"action\": ...}")
             continue
 
+        original = action
         action = _coerce_kind(action, i)
 
         # Skill entry {skill: name, ...params} — validated separately and passed through.
         if "skill" in action and "action" not in action:
             sname = action.get("skill")
             if not isinstance(sname, str) or sname.lower() not in SKILLS:
-                log.warning("Unknown skill '%s' at index %d — dropped", sname, i)
+                reject(original, f"unknown skill/action '{sname}' ({_known_names()})")
                 continue
             sname = sname.lower()
             missing = [f for f in SKILLS[sname] if f not in action]
             if missing:
-                log.warning("Skill '%s' at index %d missing params %s — dropped", sname, i, missing)
+                reject(original, f"skill '{sname}' is missing {', '.join(missing)}")
                 continue
             entry = dict(action)
             entry["skill"] = sname
-            valid.append(entry)
+            add(entry)
             continue
 
-        name = action.get("action", "")
+        if "action" not in action:
+            reject(original, "has neither a 'skill' nor an 'action' key")
+            continue
+
+        name = action.get("action")
         if not isinstance(name, str):
-            log.warning("Action %d has non-string 'action' field — dropped", i)
+            reject(original, "'action' must be a string name")
             continue
 
         name = name.lower()
         if name not in ACTIONS:
-            log.warning("Unknown action '%s' at index %d — dropped", name, i)
+            reject(original, f"unknown skill/action '{name}' ({_known_names()})")
             continue
 
         required = ACTIONS[name]
         missing = [f for f in required if f not in action]
         if missing:
-            log.warning(
-                "Action '%s' at index %d missing required fields %s — dropped",
-                name, i, missing,
-            )
+            reject(original, f"action '{name}' is missing {', '.join(missing)}")
             continue
 
         # Normalise action name to lowercase in output
@@ -155,14 +208,19 @@ def validate(actions: list) -> list[dict]:
             direction = str(action.get("direction", "")).lower()
             direction = _NUMERIC_DIRECTIONS.get(direction, direction)
             if direction not in VALID_DIRECTIONS:
-                log.warning(
-                    "move action has invalid direction '%s' — dropped "
-                    "(valid: %s)", direction, ", ".join(sorted(VALID_DIRECTIONS))
-                )
+                reject(original, f"move direction '{action.get('direction')}' is invalid "
+                                 f"(use one of: {', '.join(sorted(VALID_DIRECTIONS))})")
                 continue
             action["direction"] = direction
 
-        valid.append(action)
+        add(action)
+
+    for entry, extra in dupes.values():
+        msg = (f"sent {extra + 1}x in one reply with no movement between — it ran once. "
+               f"Send each step once (use count for more)")
+        log.info("Collapsed %d duplicate(s) of %s", extra, _entry_key(entry))
+        if rejected is not None:
+            rejected.append({"entry": entry, "reason": msg})
 
     if len(valid) < len(actions):
         log.info("validate: kept %d/%d actions", len(valid), len(actions))
@@ -170,7 +228,7 @@ def validate(actions: list) -> list[dict]:
     return valid
 
 
-def parse_response(content: str) -> list[dict] | None:
+def parse_response(content: str, rejected: list | None = None) -> list[dict] | None:
     """
     Extract a validated JSON action list from raw LLM output.
 
@@ -187,6 +245,10 @@ def parse_response(content: str) -> list[dict] | None:
     balanced [...] and {...} span, then the whole string) and return the first
     that validates to at least one well-formed action. Returns None only if
     nothing parses — the caller then sends a fallback.
+
+    If `rejected` is given, it receives the entries validate() dropped from the
+    snippet that was used — or, when nothing validates, from the first snippet
+    that parsed as entries, so the model still learns why the turn was empty.
     """
     if not content or not content.strip():
         log.warning("parse_response: empty content")
@@ -205,10 +267,18 @@ def parse_response(content: str) -> list[dict] | None:
     candidates.extend(_balanced_spans(cleaned, "{", "}"))
     candidates.append(cleaned)
 
+    first_rejections: list | None = None
     for snippet in candidates:
-        result = _try_parse(snippet)
+        snippet_rejections: list = []
+        result, parsed = _try_parse(snippet, snippet_rejections)
         if result:
+            if rejected is not None:
+                rejected.extend(snippet_rejections)
             return result
+        if parsed and first_rejections is None:
+            first_rejections = snippet_rejections
+    if rejected is not None and first_rejections:
+        rejected.extend(first_rejections)
 
     log.warning("parse_response: no valid action array found. Raw content: %s", content[:600])
     return None
@@ -232,12 +302,15 @@ def _balanced_spans(text: str, open_ch: str, close_ch: str) -> list[str]:
     return spans
 
 
-def _try_parse(text: str) -> list[dict] | None:
-    """Parse one snippet into a validated action list, or None if it doesn't yield any."""
+def _try_parse(text: str, rejected: list) -> tuple[list[dict] | None, bool]:
+    """Parse one snippet into a validated action list.
+
+    Returns (entries or None, whether the snippet parsed as an entry list at all).
+    """
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError:
-        return None
+        return None, False
 
     # Accept a bare list, a single action object, or an {"actions": [...]} wrapper.
     if isinstance(parsed, dict):
@@ -246,10 +319,10 @@ def _try_parse(text: str) -> list[dict] | None:
         elif "action" in parsed or "skill" in parsed:
             parsed = [parsed]
         else:
-            return None
+            return None, False
 
     if not isinstance(parsed, list):
-        return None
+        return None, False
 
-    result = validate(parsed)
-    return result or None
+    result = validate(parsed, rejected)
+    return (result or None), True
